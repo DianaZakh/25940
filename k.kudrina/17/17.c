@@ -10,20 +10,21 @@
 #define MAXLEN 40
 #define BUFSIZE 100
 
-struct termios term;
+struct termios ret_to;
 const char nxt = '\n';
+const char car = '\r';
 const char back = '\b';
 const char space = ' ';
 const char bell = 0x07;
 
 void restore_terminal(){
-    term.c_lflag |= ECHO | ICANON;
-    tcsetattr(fileno(stdin), 0, &term);
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &ret_to);
     return;
 }
 
 void handle_sigint(){
     restore_terminal();
+    write(STDOUT_FILENO, &nxt, 1);
     exit(EXIT_SUCCESS);
 }
 
@@ -36,29 +37,35 @@ void erase_simbol(){
 void show_buffer(char* buf, int size){
     printf("\nBUFFER:\n");
     write(STDOUT_FILENO, buf, size);
+    write(STDOUT_FILENO, &car, 1);
     write(STDOUT_FILENO, &nxt, 1);
 }
 
 int main() {
     printf("Введите что-то:\n");
-    fflush(stdout);
-    tcgetattr(fileno(stdin), &term); // Получаем текущие настройки
+    write(STDOUT_FILENO, &nxt, 1);
+    // fflush(stdout);
+    struct termios term;
+    tcgetattr(STDIN_FILENO, &term); // Получаем текущие настройки
+    ret_to = term;
     cc_t ctrl_d = term.c_cc[VEOF];
     cc_t ctrl_w = term.c_cc[VWERASE];
     cc_t erase = term.c_cc[VERASE];
     cc_t kill = term.c_cc[VKILL];
-
+    term.c_oflag |= OPOST | ONLCR;
     term.c_lflag &= ~ECHO & ~ICANON; // Отключаем эхо и каноническую обработку
-    tcsetattr(fileno(stdin), 0, &term); // Применяем новые настройки
+    term.c_cc[VMIN] = 1;
+    term.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &term); // Применяем новые настройки
     signal(SIGINT, handle_sigint);
     char buffer[BUFSIZE*MAXLEN] = {};
     int whole_len = 0;
     int len = 0;
     int in_escape = 0;
     char c;
-    while(1){
-        read(STDIN_FILENO, &c, 1);
+    while(read(STDIN_FILENO, &c, 1) == 1){
         if (len == 0 && c == ctrl_d){
+	    write(STDOUT_FILENO, &car, 1);
             write(STDOUT_FILENO, &nxt, 1);
             break;
         }
@@ -98,7 +105,7 @@ int main() {
                 whole_len--;
             }
         }
-        else if(isprint((unsigned char) c) || c == ' '){
+        else if(isalnum((unsigned char) c) || c == ' '){
             write(STDOUT_FILENO, &c, 1);
             buffer[whole_len++] = c;
             len++;
@@ -108,7 +115,9 @@ int main() {
         }
         
         if (len >= MAXLEN){
+	    write(STDOUT_FILENO, &car, 1);
             write(STDOUT_FILENO, &nxt, 1); 
+
             buffer[whole_len++] = '\n';
             len = 0;
         } 
@@ -117,7 +126,6 @@ int main() {
     printf("Whole length: %d", whole_len);
     fflush(stdout);
     show_buffer(buffer, whole_len);
-    write(STDOUT_FILENO, &bell, 1);
     // Включаем эхо обратно, чтобы терминал работал нормально
     restore_terminal();
     return 0;
