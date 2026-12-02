@@ -1,3 +1,4 @@
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,21 +7,22 @@
 #include <errno.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <sys/file.h>
 
 #define SOCKET_PATH "./socket"
 #define BUFFER_SIZE 1024
 #define MAX_CLIENTS 128
 
-sig_atomic_t stop_server = 0;
+static volatile sig_atomic_t stop_server = 0;
 
 static void sigio_handler(int sig) {
     (void)sig;
 }
 
 static void stop_handler(int sig) {
+    (void)sig;
     stop_server = 1;
 }
 
@@ -43,7 +45,7 @@ static int make_async(int fd) {
     if (fcntl(fd, F_SETOWN, getpid()) < 0)
         return -1;
 
-    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK | O_SYNC) < 0)
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK | FASYNC) < 0)
         return -1;
 
     return 0;
@@ -66,7 +68,6 @@ static ssize_t filter_text(char buffer[], ssize_t n, unsigned char *state) {
                 *state = 6;
             else
                 *state = 0;
-
             continue;
         }
 
@@ -75,7 +76,6 @@ static ssize_t filter_text(char buffer[], ssize_t n, unsigned char *state) {
                 *state = 0;
             else if (c == 27)
                 *state = 1;
-
             continue;
         }
 
@@ -89,7 +89,6 @@ static ssize_t filter_text(char buffer[], ssize_t n, unsigned char *state) {
                 *state = 0;
             else if (c == 27)
                 *state = 5;
-
             continue;
         }
 
@@ -98,7 +97,6 @@ static ssize_t filter_text(char buffer[], ssize_t n, unsigned char *state) {
                 *state = 0;
             else if (c != 27)
                 *state = 4;
-
             continue;
         }
 
@@ -107,7 +105,6 @@ static ssize_t filter_text(char buffer[], ssize_t n, unsigned char *state) {
                 *state = 0;
             else if (c == 27)
                 *state = 1;
-
             continue;
         }
 
@@ -126,7 +123,7 @@ static ssize_t filter_text(char buffer[], ssize_t n, unsigned char *state) {
 }
 
 static int accept_clients(int server_fd, int clients[], unsigned char escape_state[]) {
-    while (1) {
+    for (;;) {
         int client_fd = accept(server_fd, NULL, NULL);
 
         if (client_fd < 0) {
@@ -177,17 +174,15 @@ static int process_clients(int clients[], unsigned char escape_state[]) {
         if (fd == -1)
             continue;
 
-        while (1) {
+        for (;;) {
             ssize_t n = read(fd, buffer, sizeof(buffer));
 
             if (n > 0) {
                 ssize_t len = filter_text(buffer, n, &escape_state[i]);
 
-                if (len > 0) {
-                    if (write(STDOUT_FILENO, buffer, (size_t)len) < 0) {
-                        perror("write");
-                        return -1;
-                    }
+                if (len > 0 && write(STDOUT_FILENO, buffer, (size_t)len) < 0) {
+                    perror("write");
+                    return -1;
                 }
 
                 continue;
@@ -195,7 +190,6 @@ static int process_clients(int clients[], unsigned char escape_state[]) {
 
             if (n == 0) {
                 fprintf(stderr, "Клиент отключился (fd=%d)\n", fd);
-
                 close(fd);
                 clients[i] = -1;
                 escape_state[i] = 0;
@@ -244,9 +238,6 @@ int main(void) {
     struct sockaddr_un addr;
     sigset_t blocked, old_mask, wait_mask;
     unsigned char escape_state[MAX_CLIENTS] = {0};
-
-
-
 
     for (int i = 0; i < MAX_CLIENTS; i++)
         clients[i] = -1;
@@ -319,11 +310,9 @@ int main(void) {
     }
 
     cleanup(server_fd, clients, bound, &old_mask);
-
     return 0;
 
 error:
     cleanup(server_fd, clients, bound, &old_mask);
-
     return 1;
 }
