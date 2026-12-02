@@ -67,11 +67,11 @@ int main(int argc, char *argv[]) {
             return EXIT_FAILURE;
         }
 
-        if (i < 49) {
-            delay.tv_sec = 0;
-            delay.tv_nsec = (rand() % 50 + 1) * 1000L;
-            nanosleep(&delay, NULL);
-        }
+        // if (i < 49) {
+        //     delay.tv_sec = 0;
+        //     delay.tv_nsec = (rand() % 50 + 1) * 1000L;
+        //     nanosleep(&delay, NULL);
+        // }
     }
 
     close(sock_fd);
