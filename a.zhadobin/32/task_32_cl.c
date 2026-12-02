@@ -67,7 +67,7 @@ int main(int argc, char *argv[]) {
 
         if (i < 49) {
             delay.tv_sec = 0;
-            delay.tv_nsec = (rand() % 50 + 1) * 1000L;
+            delay.tv_nsec = (rand() % 50 + 1) * 100000L;
             nanosleep(&delay, NULL);
         }
     }
