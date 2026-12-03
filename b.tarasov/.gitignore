@@ -3,3 +3,14 @@
 /task[1-7]/*.o
 /task[1-7]/*.bak
 /task3/data.txt
+
+# Generated executables and sockets
+/task*/program
+/task*/program_solaris
+/task*/program_linux
+/task*/server
+/task*/client
+/task*/*.sock
+/task*/*.o
+/task*/*.bak
+__pycache__/
