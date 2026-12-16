@@ -1,136 +1,159 @@
 #include <stdio.h>
-#include <unistd.h>
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <signal.h>
-#include <stropts.h>
-#include <sys/types.h>
+#include <unistd.h>
+#include <aio.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 
-#define SOCKET_PATH "/tmp/socket32"
-#define MAX_CLIENTS 64
+#define SOCK_PATH "/tmp/socket32"
+#define MAX_CLIENTS 3
 
-static volatile sig_atomic_t got_io = 0;
+struct client {
+    int fd;
+    int active;
+    char buf[128];
+    struct aiocb cb;
+};
 
-static void on_sigpoll(int sig){
+static struct client clients[MAX_CLIENTS];
+
+static void on_signal(int sig) {
     (void)sig;
-    got_io = 1;
 }
 
-static int make_async(int fd){
-    int fl = fcntl(fd, F_GETFL);
-    if (fl == -1) return -1;
-    if (fcntl(fd, F_SETFL, fl | O_NONBLOCK) == -1) return -1;
-    return ioctl(fd, I_SETSIG, S_INPUT | S_RDNORM | S_HANGUP);
+static int start_read(struct client *c){
+    memset(&c->cb, 0, sizeof(c->cb));
+    c->cb.aio_fildes = c->fd;
+    c->cb.aio_buf = c->buf;
+    c->cb.aio_nbytes = sizeof(c->buf);
+    c->cb.aio_offset = 0;
+    c->cb.aio_sigevent.sigev_notify = SIGEV_SIGNAL;
+    c->cb.aio_sigevent.sigev_signo = SIGUSR1;
+    c->cb.aio_sigevent.sigev_value.sival_ptr = c;
+    if (aio_read(&c->cb) < 0) return -1;
+
+    c->active = 1;
+    return 0;
 }
 
-static int drain_client(int cfd){
-    char buf[101];
-    while (1){
-        ssize_t n = read(cfd, buf, sizeof(buf));
-        if (n > 0){
-            for (ssize_t k = 0; k < n; k++)
-                buf[k] = (char)toupper((unsigned char)buf[k]);
-            write(1, buf, (size_t)n);
-            continue;
-        }
-        if (n == 0) return 1;
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
-        perror("read");
-        return 1;
+static void close_client(struct client *c) {
+    close(c->fd);
+    c->fd = -1;
+    c->active = 0;
+}
+
+static void check_clients(void) {
+    int i, err;
+    ssize_t n;
+
+    for (i = 0; i < MAX_CLIENTS; i++) {
+        struct client *c = &clients[i];
+        if (c->fd == -1 || !c->active) continue;
+
+        err = aio_error(&c->cb);
+        if (err == EINPROGRESS) continue;
+
+        n = aio_return(&c->cb);
+
+        if (err != 0) {
+            fprintf(stderr, "aio_read: %s\n", strerror(err));
+            close_client(c);
+        } else if (n > 0) {
+            for (int k = 0; k < n; k++) {
+                c->buf[k] = (char)toupper((unsigned char)c->buf[k]);
+            }
+            if (write(1, c->buf, (size_t)n) < 0) perror("write");
+            if (start_read(c) < 0) {
+                perror("aio_read");
+                close_client(c);
+            }
+        } else close_client(c);
     }
 }
 
-int main(void){
-    int clients[MAX_CLIENTS];
-    for (int i = 0; i < MAX_CLIENTS; i++) clients[i] = -1;
-
+int main() {
+    int srv, cfd, i, alive;
+    struct sockaddr_un addr;
     struct sigaction sa;
+    sigset_t block, oldmask;
+
     memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = on_sigpoll;
+    sa.sa_handler = on_signal;
     sigemptyset(&sa.sa_mask);
-    if (sigaction(SIGPOLL, &sa, NULL) == -1){
+    if (sigaction(SIGUSR1, &sa, NULL) < 0) {
         perror("sigaction");
         return 1;
     }
 
-    sigset_t block, old;
     sigemptyset(&block);
-    sigaddset(&block, SIGPOLL);
-    sigprocmask(SIG_BLOCK, &block, &old);
+    sigaddset(&block, SIGUSR1);
+    if (sigprocmask(SIG_BLOCK, &block, &oldmask) < 0) {
+        perror("sigprocmask");
+        return 1;
+    }
 
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd == -1){ perror("socket"); return 1; }
+    for (i = 0; i < MAX_CLIENTS; i++) {
+        clients[i].fd = -1;
+        clients[i].active = 0;
+    }
 
-    struct sockaddr_un addr;
+    srv = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (srv < 0) {
+        perror("socket");
+        return 1;
+    }
+
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, SOCKET_PATH, sizeof(addr.sun_path) - 1);
+    strcpy(addr.sun_path, SOCK_PATH);
 
-    unlink(SOCKET_PATH);
-    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) == -1){
+    unlink(SOCK_PATH);
+    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         perror("bind");
-        close(fd);
+        close(srv);
         return 1;
     }
-    if (listen(fd, 5) == -1){
+    if (listen(srv, 3) < 0) {
         perror("listen");
-        close(fd);
-        unlink(SOCKET_PATH);
+        close(srv);
         return 1;
     }
-    if (make_async(fd) == -1){
-        perror("make_async");
-        close(fd);
-        unlink(SOCKET_PATH);
-        return 1;
-    }
-    printf("Waiting for client connection..\n\n");
 
-    while (1){
-        while (!got_io) { sigsuspend(&old); }
-        got_io = 0;
-
-        while (1){
-            int cfd = accept(fd, NULL, NULL);
-            if (cfd == -1){
-                if (errno == EINTR || errno == ECONNABORTED) continue;
-                if (errno != EAGAIN && errno != EWOULDBLOCK) perror("accept");
-                break;
+    while (1) {
+        for (i = 0; i < MAX_CLIENTS; i++) {
+            cfd = accept(srv, NULL, NULL);
+            if (cfd < 0) {
+                if (errno == EINTR) {
+                    i--;
+                    continue;
+                }
+                perror("accept");
+                close(srv);
+                unlink(SOCK_PATH);
+                return 1;
             }
-            int slot = -1;
-            for (int i = 0; i < MAX_CLIENTS; i++){
-                if (clients[i] == -1){ slot = i; break; }
-            }
-            if (slot == -1 || make_async(cfd) == -1){
-                fprintf(stderr, "Cannot serve client\n");
-                close(cfd);
-                continue;
-            }
-            clients[slot] = cfd;
-            printf("Client connected (%d)\n", cfd);
-            if (drain_client(cfd)){
-                printf("Client disconnected (%d)\n\n", cfd);
-                close(cfd);
-                clients[slot] = -1;
+            clients[i].fd = cfd;
+            clients[i].active = 0;
+            if (start_read(&clients[i]) < 0) {
+                perror("aio_read");
+                close_client(&clients[i]);
             }
         }
 
-        for (int i = 0; i < MAX_CLIENTS; i++){
-            if (clients[i] == -1) continue;
-            if (drain_client(clients[i])){
-                printf("Client disconnected (%d)\n\n", clients[i]);
-                close(clients[i]);
-                clients[i] = -1;
+        while (1) {
+            check_clients();
+
+            alive = 0;
+            for (i = 0; i < MAX_CLIENTS; i++) {
+                if (clients[i].fd != -1) alive = 1;
             }
+            if (!alive) break;
+            sigsuspend(&oldmask);
         }
     }
 
-    close(fd);
-    unlink(SOCKET_PATH);
     return 0;
 }
