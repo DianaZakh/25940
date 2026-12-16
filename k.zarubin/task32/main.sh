@@ -7,10 +7,15 @@ ROUNDS=${ROUNDS:-3}
 SOCK31=/tmp/socket31
 SOCK32=/tmp/socket32
 
+SOCKLIBS=
+case "$(uname -s)" in
+    SunOS) SOCKLIBS="-lsocket -lnsl" ;;
+esac
+
 BASE=$(cd "$(dirname "$0")" || exit 1; pwd)
-if [ -f "$BASE/srv.c" ] && [ -f "$BASE/../31/srv.c" ]; then
+if [ -f "$BASE/srv.c" ] && [ -f "$BASE/../task31/srv.c" ]; then
     DIR32="$BASE"
-    DIR31="$BASE/../31"
+    DIR31="$BASE/../task31"
 elif [ -f "$BASE/31/srv.c" ] && [ -f "$BASE/32/srv.c" ]; then
     DIR31="$BASE/31"
     DIR32="$BASE/32"
@@ -35,12 +40,12 @@ cleanup() {
 }
 trap cleanup 0 1 2 3 15
 
-$CC $CFLAGS "$DIR31/srv.c" -o "$OUTDIR/srv31" || exit 1
+$CC $CFLAGS "$DIR31/srv.c" -o "$OUTDIR/srv31" $SOCKLIBS || exit 1
 $CC $CFLAGS -DSOCK_PATH='"/tmp/socket31"' \
-    "$DIR32/cl.c" -o "$OUTDIR/cl31" || exit 1
+    "$DIR32/cl.c" -o "$OUTDIR/cl31" $SOCKLIBS || exit 1
 
-$CC $CFLAGS "$DIR32/srv.c" -o "$OUTDIR/srv32" -lrt -lpthread || exit 1
-$CC $CFLAGS "$DIR32/cl.c" -o "$OUTDIR/cl32" || exit 1
+$CC $CFLAGS "$DIR32/srv.c" -o "$OUTDIR/srv32" -lrt -lpthread $SOCKLIBS || exit 1
+$CC $CFLAGS "$DIR32/cl.c" -o "$OUTDIR/cl32" $SOCKLIBS || exit 1
 
 if perl -MTime::HiRes=time -e 'printf "%.3f\n", time' >/dev/null 2>&1; then
     USE_PERL=1
@@ -88,7 +93,7 @@ run_task() {
     wait "$SRV_PID" 2>/dev/null
     SRV_PID=
 
-    LAST_TIME=$(awk -v s="$t_start" -v e="$t_end" 'BEGIN { printf "%.3f", e - s }')
+    LAST_TIME=$(nawk -v s="$t_start" -v e="$t_end" 'BEGIN { printf "%.3f", e - s }')
     echo "Вывод:"
     cat "$out"
     printf '\n'
@@ -109,7 +114,7 @@ while [ "$round" -le "$ROUNDS" ]; do
     run_task 32 "$OUTDIR/srv32" "$OUTDIR/cl32" "$SOCK32" async
     t32=$LAST_TIME
 
-    awk -v a="$t31" -v b="$t32" \
+    nawk -v a="$t31" -v b="$t32" \
         'BEGIN { printf "Разница (ASYNC - SYNC): %.3f с\n", b - a }'
 
     round=$((round + 1))
@@ -117,7 +122,7 @@ done
 
 echo
 echo "ИТОГ (Всего раундов: $ROUNDS)"
-awk '
+nawk '
 {
     sum[$1] += $2
     cnt[$1]++
