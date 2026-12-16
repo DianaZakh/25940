@@ -1,94 +1,81 @@
 #include <stdio.h>
-#include <unistd.h>
 #include <string.h>
 #include <ctype.h>
-#include <sys/types.h>
-#include <sys/select.h>
-#include <errno.h>
+#include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/select.h>
 
-#define SOCKET_PATH "/tmp/socket31"
+#define SOCK_PATH "/tmp/socket31"
 
-int main(){
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd == -1){
+int main()
+{
+    int srv, cfd, fd, maxfd;
+    ssize_t n;
+    struct sockaddr_un addr;
+    fd_set active, ready;
+    char buf[128];
+
+    srv = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (srv < 0) {
         perror("socket");
         return 1;
     }
-    if (fd >= FD_SETSIZE){
-        fprintf(stderr, "Socket descriptor is too large\n");
-        close(fd);
-        return 1;
-    }
 
-    struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, SOCKET_PATH, sizeof(addr.sun_path) - 1);
+    strcpy(addr.sun_path, SOCK_PATH);
 
-    unlink(SOCKET_PATH); /* если адрес с прошлого запуска останется, то при повторном запуске выпадет -1 и EADDRINUSE */
-    
-    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) == -1){
+    unlink(SOCK_PATH);
+    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         perror("bind");
-        close(fd);
+        close(srv);
         return 1;
     }
-    if (listen(fd, 10) == -1){
+    if (listen(srv, 3) < 0) {
         perror("listen");
-        close(fd);
+        close(srv);
         return 1;
     }
-    printf("Waiting for client connection..\n\n");
 
-    fd_set active, ready;
-    FD_ZERO(&active); FD_SET(fd, &active);
+    FD_ZERO(&active);
+    FD_SET(srv, &active);
+    maxfd = srv;
 
-    char buf[101];
-    ssize_t n;
-    int max_fd = fd;
-    while(1) {
+    while (1) {
         ready = active;
-        if (select(max_fd+1, &ready, NULL, NULL, NULL) == -1){
-            if (errno == EINTR) continue;
+        if (select(maxfd + 1, &ready, NULL, NULL, NULL) < 0) {
             perror("select");
             break;
         }
 
-        for (int i = 0; i <= max_fd; i++){
-            if (!FD_ISSET(i, &ready)) continue;
-            if (i == fd){
-                int cfd = accept(fd, NULL, NULL);
-                if (cfd == -1){
+        for (fd = 0; fd <= maxfd; fd++) {
+            if (!FD_ISSET(fd, &ready)) continue;
+
+            if (fd == srv) {
+                cfd = accept(srv, NULL, NULL);
+                if (cfd < 0) {
                     perror("accept");
                     continue;
                 }
-                if (cfd >= FD_SETSIZE){
-                    fprintf(stderr, "Too many clients!\n\n");
-                    close(cfd);
-                    continue;
-                }
                 FD_SET(cfd, &active);
-                if (cfd > max_fd) max_fd = cfd;
-                printf("Client connected (%d)\n", cfd);
-
+                if (cfd > maxfd) maxfd = cfd;
             } else {
-                n = read(i, buf, sizeof(buf));
-                if (n > 0){
-                    for (ssize_t k = 0; k < n; k++){
-                        buf[k] = (char)toupper((unsigned char)buf[k]);
-                    }
-                    write(1, buf, (size_t)n);
+                n = read(fd, buf, sizeof(buf));
+                if (n <= 0) {
+                    close(fd);
+                    FD_CLR(fd, &active);
                 } else {
-                    if (n == -1) perror("read");
-                    printf("Client disconnected (%d)\n", i);
-                    close(i);
-                    FD_CLR(i, &active);
+                    for (int i = 0; i < n; i++) {
+                        buf[i] = (char)toupper((unsigned char)buf[i]);
+                    }
+                    if (write(1, buf, (size_t)n) < 0) perror("write");
                 }
             }
         }
     }
-    close(fd);
-    unlink(SOCKET_PATH);
+
+    close(srv);
+    unlink(SOCK_PATH);
     return 0;
 }
