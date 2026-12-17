@@ -9,7 +9,7 @@
 #include <errno.h>
 
 #define SOCK_PATH "/tmp/30.sock"
-#define BUF_SIZE  1024
+#define BUF_SIZE  10
 
 int main(void)
 {

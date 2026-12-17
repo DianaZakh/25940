@@ -10,8 +10,9 @@
 #include <errno.h>
 #include <sys/file.h>
 
+#define _POSIX_PTHREAD_SEMANTICS
 #define SOCK_PATH "/tmp/30.sock"
-#define BUF_SIZE  1024
+#define BUF_SIZE  10
 
 static int clients[FD_SETSIZE];
 
