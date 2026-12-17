@@ -13,7 +13,7 @@ int main(int argc, char** argv)
 	int i;
 	int rtn;
 	if (pipe(fd) == -1) {
-		error("cannot open a pipe");
+		perror("cannot open a pipe");
 		return 1;
 	}
 	if ((pid = fork()) > 0) {
