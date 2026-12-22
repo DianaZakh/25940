@@ -19,9 +19,9 @@ int main() {
 
 	struct sockaddr_un addr;
 	addr.sun_family = AF_UNIX;
-	strncpy(addr.sun_path, "/home/students/25940/d.zakharova/solaris/link", sizeof(addr.sun_path) - 1);
+	strncpy(addr.sun_path, "/home/students/25900/d.zakharova2/25940/d.zakharova/30/link", sizeof(addr.sun_path) - 1);
 
-	unlink("/home/students/25940/d.zakharova/solaris/link");
+	unlink("/home/students/25900/d.zakharova2/25940/d.zakharova/30/link");
 
 	if (bind(sd, (struct sockaddr*)&addr, sizeof(addr)) == -1) {
 		perror("Cannot bind a socket");
