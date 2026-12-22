@@ -5,6 +5,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <string.h>
+#include <ctype.h>
 
 int main() {
 
@@ -40,7 +41,7 @@ int main() {
 	while ((count = read(cd, buffer, BUFSIZ-1)) > 0) {
 		int i;
 		for (i = 0; i < count; ++i) {
-			buffer[i] = toupper(buffer[i]);
+			buffer[i] = toupper((unsigned char)buffer[i]);
 		}
 		buffer[count] = 0;
 		puts(buffer);
