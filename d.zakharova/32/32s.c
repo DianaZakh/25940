@@ -31,7 +31,7 @@ static int set_async(int fd) {
     }
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags == -1) { perror("F_GETFL"); return -1; }
-    if (fcntl(fd, F_SETFL, flags | O_ASYNC | O_NONBLOCK) == -1) {
+    if (fcntl(fd, F_SETFL, flags | FASYNC | O_NONBLOCK) == -1) {
         perror("F_SETFL");
         return -1;
     }
