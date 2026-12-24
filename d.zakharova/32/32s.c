@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <sys/ioctl.h>
 #include <stropts.h>
+#include <sys/stropts.h>
 
 #define SOCK_PATH "link32"
 #define BUFSIZE   8192
@@ -29,15 +30,18 @@ static int set_async(int fd) {
         perror("F_SETOWN");
         return -1;
     }
+
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags == -1) { perror("F_GETFL"); return -1; }
-    if (fcntl(fd, F_SETFL, flags | FASYNC | O_NONBLOCK) == -1) {
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1) {
         perror("F_SETFL");
         return -1;
     }
+
     int mask = S_INPUT | S_RDNORM | S_ERROR | S_HANGUP;
     if (ioctl(fd, I_SETSIG, mask) == -1) {
-        perror("I_SETSIG");  
+        perror("I_SETSIG");
+        return -1;
     }
     return 0;
 }
